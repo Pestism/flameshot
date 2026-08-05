@@ -56,6 +56,7 @@ GeneralConf::GeneralConf(QWidget* parent)
     initInsecurePixelate();
 #if !defined(Q_OS_MACOS)
     initCaptureActiveMonitor();
+    initCaptureAllMonitors();
 #endif
 #if defined(Q_OS_MACOS)
     initUseNativeFullscreen();
@@ -129,6 +130,7 @@ void GeneralConf::_updateComponents(bool allowEmptySavePath)
 
 #if !defined(Q_OS_MACOS)
     m_captureActiveMonitor->setChecked(config.captureActiveMonitor());
+    m_captureAllMonitors->setChecked(config.captureAllMonitors());
 #endif
 #if defined(Q_OS_MACOS)
     m_useNativeFullscreen->setChecked(config.useNativeFullscreen());
@@ -941,6 +943,36 @@ void GeneralConf::initCaptureActiveMonitor()
 void GeneralConf::captureActiveMonitorChanged(bool checked)
 {
     ConfigHandler().setCaptureActiveMonitor(checked);
+    if (checked && m_captureAllMonitors->isChecked()) {
+        m_captureAllMonitors->setChecked(false);
+        ConfigHandler().setCaptureAllMonitors(false);
+    }
+}
+
+void GeneralConf::initCaptureAllMonitors()
+{
+    m_captureAllMonitors = new QCheckBox(
+      tr("Capture all monitors at once (skip monitor selection)"), this);
+    m_captureAllMonitors->setToolTip(
+      tr("Capture every monitor as a single image and open it in the editor, "
+         "so a selection can be drawn across screens. "
+         "Overrides capturing the active monitor. "
+         "This feature is not supported on macOS."));
+    m_scrollAreaLayout->addWidget(m_captureAllMonitors);
+
+    connect(m_captureAllMonitors,
+            &QCheckBox::clicked,
+            this,
+            &GeneralConf::captureAllMonitorsChanged);
+}
+
+void GeneralConf::captureAllMonitorsChanged(bool checked)
+{
+    ConfigHandler().setCaptureAllMonitors(checked);
+    if (checked && m_captureActiveMonitor->isChecked()) {
+        m_captureActiveMonitor->setChecked(false);
+        ConfigHandler().setCaptureActiveMonitor(false);
+    }
 }
 #endif
 

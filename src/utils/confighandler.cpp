@@ -146,6 +146,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Auto-select the monitor under the cursor instead of showing
     // the monitor selection UI. Not supported on Wayland.
     OPTION("captureActiveMonitor"         ,Bool               ( false         )),
+    // Capture every monitor as a single image and skip the monitor
+    // selection UI. Takes precedence over captureActiveMonitor.
+    OPTION("captureAllMonitors"           ,Bool               ( false         )),
 #endif
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     // Bypass freedesktop portal and use Qt's native X11

@@ -228,6 +228,56 @@ QPixmap ScreenGrabber::unixScreenshot(bool& ok)
 #endif
 }
 
+QPixmap ScreenGrabber::stitchAllMonitors(const QPixmap& fullScreenshot)
+{
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    const QRect logicalDesktop = desktopGeometry();
+    if (screens.isEmpty() || logicalDesktop.isEmpty()) {
+        return fullScreenshot;
+    }
+
+    // A flat image can only carry a single device pixel ratio, so mixed-DPI
+    // setups have to be resampled into logical coordinates. When every screen
+    // shares a ratio the native pixels are kept exactly as captured.
+    qreal minDpr = screens.first()->devicePixelRatio();
+    qreal maxDpr = minDpr;
+    for (QScreen* const screen : screens) {
+        minDpr = qMin(minDpr, screen->devicePixelRatio());
+        maxDpr = qMax(maxDpr, screen->devicePixelRatio());
+    }
+    const bool uniformDpr = qAbs(maxDpr - minDpr) < 0.01;
+    const qreal targetDpr = uniformDpr ? maxDpr : 1.0;
+
+    QPixmap canvas(qRound(logicalDesktop.width() * targetDpr),
+                   qRound(logicalDesktop.height() * targetDpr));
+    canvas.fill(Qt::black);
+
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    for (int i = 0; i < screens.size(); ++i) {
+        // cropToMonitor already knows how to locate each screen inside the
+        // platform's raw grab, so reuse it instead of redoing that math
+        QPixmap piece = cropToMonitor(fullScreenshot, i);
+        if (piece.isNull()) {
+            continue;
+        }
+        // Draw by raw pixels; the destination rect does the scaling
+        piece.setDevicePixelRatio(1.0);
+
+        const QRect geom = screens[i]->geometry();
+        const QRect dest(
+          qRound((geom.x() - logicalDesktop.x()) * targetDpr),
+          qRound((geom.y() - logicalDesktop.y()) * targetDpr),
+          qRound(geom.width() * targetDpr),
+          qRound(geom.height() * targetDpr));
+        painter.drawPixmap(dest, piece);
+    }
+    painter.end();
+
+    canvas.setDevicePixelRatio(targetDpr);
+    return canvas;
+}
+
 QPixmap ScreenGrabber::selectMonitorAndCrop(const QPixmap& fullScreenshot,
                                             bool& ok)
 {
@@ -242,6 +292,14 @@ QPixmap ScreenGrabber::selectMonitorAndCrop(const QPixmap& fullScreenshot,
     const QList<QScreen*> screens = QGuiApplication::screens();
     if (screens.size() == 1) {
         return cropToMonitor(fullScreenshot, 0);
+    }
+
+    // Capture All Monitors: keep the whole desktop and skip selection.
+    // Leaving m_selectedMonitor unset makes getSelectedScreen() return
+    // nullptr, which is what tells CaptureWidget to span every monitor.
+    if (ConfigHandler().captureAllMonitors()) {
+        m_selectedMonitor = -1;
+        return stitchAllMonitors(fullScreenshot);
     }
 
     // Capture Active Monitor: auto-select monitor under cursor

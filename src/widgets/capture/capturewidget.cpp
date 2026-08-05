@@ -108,6 +108,9 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     ScreenGrabber grabber;
     QScreen* selectedScreen = nullptr;
+    // Set once we know the grab covers every monitor instead of just one, in
+    // which case this widget has to span the whole desktop.
+    bool spanAllMonitors = false;
 
 #if (defined(Q_OS_WIN) || defined(Q_OS_MACOS))
     // Top left of the whole set of screens
@@ -130,6 +133,13 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         m_context.origScreenshot = m_context.screenshot;
 
         selectedScreen = grabber.getSelectedScreen();
+#if !defined(Q_OS_MACOS)
+        // ScreenGrabber leaves the selected screen unset when it returns an
+        // uncropped grab of every monitor
+        spanAllMonitors = selectedScreen == nullptr &&
+                          QGuiApplication::screens().size() > 1 &&
+                          m_config.captureAllMonitors();
+#endif
 
 #if defined(Q_OS_WIN)
 #if !defined(FLAMESHOT_DEBUG_CAPTURE)
@@ -189,13 +199,21 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         }
 #endif
 
-        // Always display on the selected screen (not spanning entire desktop)
-        if (selectedScreen == nullptr) {
-            selectedScreen = QGuiApplication::primaryScreen();
+        if (spanAllMonitors) {
+            // Cover every monitor so a selection can cross screen borders
+            const QRect desktop = grabber.desktopGeometry();
+            move(desktop.topLeft());
+            resize(desktop.size());
+        } else {
+            // Always display on the selected screen (not spanning entire
+            // desktop)
+            if (selectedScreen == nullptr) {
+                selectedScreen = QGuiApplication::primaryScreen();
+            }
+            QRect screenGeom = selectedScreen->geometry();
+            move(screenGeom.topLeft());
+            resize(screenGeom.size());
         }
-        QRect screenGeom = selectedScreen->geometry();
-        move(screenGeom.topLeft());
-        resize(screenGeom.size());
 
         if (selectedScreen != nullptr && windowHandle()) {
             windowHandle()->setScreen(selectedScreen);
@@ -204,7 +222,11 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     }
 
     QVector<QRect> areas;
-    if (m_context.fullscreen) {
+    if (m_context.fullscreen && spanAllMonitors) {
+        // The widget already spans every monitor, so let the buttons use its
+        // full extent instead of being confined to one screen
+        areas.append(rect());
+    } else if (m_context.fullscreen) {
         // Always display on a single screen, normalized to (0, 0)
         QScreen* screenForAreas = selectedScreen;
         if (!screenForAreas) {

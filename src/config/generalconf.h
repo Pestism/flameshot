@@ -63,6 +63,7 @@ private slots:
     void setInsecurePixelate(bool checked);
 #if !defined(Q_OS_MACOS)
     void captureActiveMonitorChanged(bool checked);
+    void captureAllMonitorsChanged(bool checked);
 #endif
 #if defined(Q_OS_MACOS)
     void useNativeFullscreenChanged(bool checked);
@@ -110,6 +111,7 @@ private:
     void initInsecurePixelate();
 #if !defined(Q_OS_MACOS)
     void initCaptureActiveMonitor();
+    void initCaptureAllMonitors();
 #endif
 #if defined(Q_OS_MACOS)
     void initUseNativeFullscreen();
@@ -167,6 +169,7 @@ private:
     QCheckBox* m_insecurePixelate;
 #if !defined(Q_OS_MACOS)
     QCheckBox* m_captureActiveMonitor;
+    QCheckBox* m_captureAllMonitors;
 #endif
 #if defined(Q_OS_MACOS)
     QCheckBox* m_useNativeFullscreen;
