@@ -36,6 +36,11 @@
 #include <QUuid>
 #endif
 
+#if defined(Q_OS_WIN)
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 bool ScreenGrabber::m_monitorSelectionActive = false;
 
 ScreenGrabber::ScreenGrabber(QObject* parent)
@@ -228,54 +233,54 @@ QPixmap ScreenGrabber::unixScreenshot(bool& ok)
 #endif
 }
 
-QPixmap ScreenGrabber::stitchAllMonitors(const QPixmap& fullScreenshot)
+QPixmap ScreenGrabber::grabAllMonitors(bool& ok)
 {
-    const QList<QScreen*> screens = QGuiApplication::screens();
-    const QRect logicalDesktop = desktopGeometry();
-    if (screens.isEmpty() || logicalDesktop.isEmpty()) {
-        return fullScreenshot;
+    ok = true;
+    QPixmap desktop;
+
+#if defined(Q_OS_WIN)
+    // One grab of the whole virtual desktop, the way this was done before the
+    // per-monitor rework. Nothing is composited or rescaled, so every monitor
+    // keeps its native pixels even when they run different scale factors.
+    QScreen* primary = QGuiApplication::primaryScreen();
+    if (!primary) {
+        AbstractLogger::error() << tr("Unable to get primary screen");
+        ok = false;
+        return QPixmap();
     }
 
-    // A flat image can only carry a single device pixel ratio, so mixed-DPI
-    // setups have to be resampled into logical coordinates. When every screen
-    // shares a ratio the native pixels are kept exactly as captured.
-    qreal minDpr = screens.first()->devicePixelRatio();
-    qreal maxDpr = minDpr;
-    for (QScreen* const screen : screens) {
-        minDpr = qMin(minDpr, screen->devicePixelRatio());
-        maxDpr = qMax(maxDpr, screen->devicePixelRatio());
+    // Ask Windows for the virtual desktop bounds rather than deriving them
+    // from Qt's per-screen geometry, which mixes native origins with logically
+    // scaled sizes. These are physical pixels relative to the primary monitor,
+    // which is also the origin grabWindow() counts from.
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+
+    desktop = primary->grabWindow(0, vx, vy, vw, vh);
+#elif defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    // The portal already hands back the whole desktop in one image
+    desktop = unixScreenshot(ok);
+    if (!ok) {
+        return QPixmap();
     }
-    const bool uniformDpr = qAbs(maxDpr - minDpr) < 0.01;
-    const qreal targetDpr = uniformDpr ? maxDpr : 1.0;
+#endif
 
-    QPixmap canvas(qRound(logicalDesktop.width() * targetDpr),
-                   qRound(logicalDesktop.height() * targetDpr));
-    canvas.fill(Qt::black);
-
-    QPainter painter(&canvas);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform);
-    for (int i = 0; i < screens.size(); ++i) {
-        // cropToMonitor already knows how to locate each screen inside the
-        // platform's raw grab, so reuse it instead of redoing that math
-        QPixmap piece = cropToMonitor(fullScreenshot, i);
-        if (piece.isNull()) {
-            continue;
-        }
-        // Draw by raw pixels; the destination rect does the scaling
-        piece.setDevicePixelRatio(1.0);
-
-        const QRect geom = screens[i]->geometry();
-        const QRect dest(
-          qRound((geom.x() - logicalDesktop.x()) * targetDpr),
-          qRound((geom.y() - logicalDesktop.y()) * targetDpr),
-          qRound(geom.width() * targetDpr),
-          qRound(geom.height() * targetDpr));
-        painter.drawPixmap(dest, piece);
+    if (desktop.isNull()) {
+        AbstractLogger::error() << tr("Unable to capture screen");
+        ok = false;
+        return desktop;
     }
-    painter.end();
 
-    canvas.setDevicePixelRatio(targetDpr);
-    return canvas;
+    // The overlay window covers the logical desktop, so tie the captured
+    // pixels to it with a single uniform ratio
+    const QRect logical = desktopGeometry();
+    if (logical.width() > 0 && desktop.width() > 0) {
+        const qreal dpr = (qreal)desktop.width() / (qreal)logical.width();
+        desktop.setDevicePixelRatio(dpr > 0.0 ? dpr : 1.0);
+    }
+    return desktop;
 }
 
 QPixmap ScreenGrabber::selectMonitorAndCrop(const QPixmap& fullScreenshot,
@@ -292,14 +297,6 @@ QPixmap ScreenGrabber::selectMonitorAndCrop(const QPixmap& fullScreenshot,
     const QList<QScreen*> screens = QGuiApplication::screens();
     if (screens.size() == 1) {
         return cropToMonitor(fullScreenshot, 0);
-    }
-
-    // Capture All Monitors: keep the whole desktop and skip selection.
-    // Leaving m_selectedMonitor unset makes getSelectedScreen() return
-    // nullptr, which is what tells CaptureWidget to span every monitor.
-    if (ConfigHandler().captureAllMonitors()) {
-        m_selectedMonitor = -1;
-        return stitchAllMonitors(fullScreenshot);
     }
 
     // Capture Active Monitor: auto-select monitor under cursor
@@ -363,6 +360,17 @@ QPixmap ScreenGrabber::grabEntireDesktop(bool& ok, int preSelectedMonitor)
     ok = true;
     int wid = 0;
     QPixmap screenshot;
+
+#if !defined(Q_OS_MACOS)
+    // Capture All Monitors: grab the desktop in one pass instead of assembling
+    // it per monitor, and leave m_selectedMonitor unset so getSelectedScreen()
+    // returns nullptr, which tells CaptureWidget to span every monitor.
+    if (preSelectedMonitor < 0 && QGuiApplication::screens().size() > 1 &&
+        ConfigHandler().captureAllMonitors()) {
+        m_selectedMonitor = -1;
+        return grabAllMonitors(ok);
+    }
+#endif
 
 #if defined(Q_OS_MACOS)
     QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();

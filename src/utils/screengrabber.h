@@ -42,7 +42,7 @@ protected:
 
 private:
     void adjustDevicePixelRatio(QPixmap& pixmap);
-    QPixmap stitchAllMonitors(const QPixmap& fullScreenshot);
+    QPixmap grabAllMonitors(bool& ok);
     QWidget* createMonitorPreviews(const QPixmap& fullScreenshot);
     void cancelMonitorSelection();
     void moveHighlightedMonitorPreview(int offset);
